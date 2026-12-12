@@ -1,5 +1,5 @@
-const CACHE = 'school-director-stage1-v2';
-const FILES = ['./','./index.html','./style.css','./app.js','./config.js','./manifest.json','./icon.svg'];
+const CACHE = 'school-director-complete-v1';
+const FILES = ['./','./index.html','./style.css','./app.js','./game.js','./config.js','./manifest.json','./icon.svg'];
 self.addEventListener('install', event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', event => event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', event => {
@@ -8,3 +8,4 @@ self.addEventListener('fetch', event => {
     const copy = response.clone(); caches.open(CACHE).then(cache => cache.put(event.request, copy)); return response;
   }).catch(() => caches.match('./index.html'))));
 });
+

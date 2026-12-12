@@ -62,20 +62,22 @@ async function loadAll(){
   const [classes,students,teachers,subjects,grades,attendance,schedules]=await Promise.all([
     api("school_classes?select=id,name&order=name.asc"),
     api("school_students?select=id,class_id,full_name&order=full_name.asc"),
-    api("school_teachers?select=id,full_name,main_subject&order=full_name.asc"),
+    api("school_teachers?select=id,full_name,main_subject,subject_id,strictness,fatigue&order=full_name.asc"),
     api("school_subjects?select=id,name,color&order=name.asc"),
-    api("school_grades?select=id,class_id,student_id,subject_id,grade_date,value,note&order=grade_date.desc&limit=2000"),
+    api("school_grades?select=id,class_id,student_id,subject_id,teacher_id,grade_date,value,note&order=grade_date.desc&limit=2000"),
     api("school_attendance?select=id,class_id,student_id,attendance_date,status,note&order=attendance_date.desc&limit=2000"),
-    api("school_schedule?select=id,class_id,subject_id,day_of_week,start_time,end_time,room,teacher_name&order=day_of_week.asc,start_time.asc")
+    api("school_schedule?select=id,class_id,subject_id,teacher_id,day_of_week,start_time,end_time,room,teacher_name&order=day_of_week.asc,start_time.asc")
   ]);
+  classes.sort((a,b)=>(parseInt(a.name,10)||0)-(parseInt(b.name,10)||0)||a.name.localeCompare(b.name,"ru"));
   data={classes,students,teachers,subjects,grades,attendance,schedules};
+  if(window.schoolGame?.afterBaseLoad)await window.schoolGame.afterBaseLoad();
   renderAll();
   setStatus("Школа сохранена в облаке");
 }
 
 function showApp(){$("loginView").classList.add("hidden");$("appView").classList.remove("hidden");$("footerUser").textContent=session?.email||"";}
 function showLogin(){ $("appView").classList.add("hidden"); $("loginView").classList.remove("hidden"); }
-function renderAll(){renderHome();renderClasses();renderStudents();renderTeachers();renderSubjects();populateJournalFilters();renderJournal();renderSchedule()}
+function renderAll(){renderHome();renderClasses();renderStudents();renderTeachers();renderSubjects();populateJournalFilters();renderJournal();renderSchedule();if(window.schoolGame?.render)window.schoolGame.render()}
 function avg(values){return values.length?values.reduce((a,b)=>a+Number(b),0)/values.length:null}
 
 function renderHome(){
@@ -95,7 +97,7 @@ function renderHome(){
 
 function entityButtons(kind,row){return `<div class="entity-actions"><button class="button ghost" data-edit="${kind}" data-id="${row.id}" aria-label="Изменить">✏️</button><button class="button danger" data-delete="${kind}" data-id="${row.id}" aria-label="Удалить">×</button></div>`}
 function renderClasses(){
-  $("classesList").innerHTML=data.classes.length?data.classes.map(row=>`<article class="entity-card"><div><div class="entity-title">${escapeHtml(row.name)}</div><div class="entity-subtitle">${data.students.filter(s=>s.class_id===row.id).length} учеников</div></div>${entityButtons("class",row)}</article>`).join(""):'<div class="empty-card">Пока нет классов. Нажмите «＋ Класс».</div>';
+  $("classesList").innerHTML=data.classes.length?data.classes.map(row=>`<article class="entity-card"><div><div class="entity-title">${escapeHtml(row.name)}</div><div class="entity-subtitle">${data.students.filter(s=>s.class_id===row.id).length} учеников</div></div><button class="button ghost small" data-class-journal="${row.id}">Журнал класса</button>${entityButtons("class",row)}</article>`).join(""):'<div class="empty-card">Пока нет классов. Нажмите «＋ Класс».</div>';
 }
 function renderStudents(){
   const filter=$("studentClassFilter").value||"all";
@@ -116,7 +118,7 @@ function renderSchedule(){
   if(!data.classes.length||!data.subjects.length){$("scheduleGrid").innerHTML='<div class="empty-card">Сначала создайте класс и хотя бы один предмет.</div>';return}
   $("scheduleGrid").innerHTML=DAYS.map((day,index)=>{
     const entries=data.schedules.filter(row=>row.day_of_week===index+1&&(selected==="all"||row.class_id===selected)).sort((a,b)=>a.start_time.localeCompare(b.start_time));
-    return `<article class="day-card"><h3>${day}</h3>${entries.length?entries.map(row=>{const cls=data.classes.find(c=>c.id===row.class_id)?.name||"";const sub=data.subjects.find(s=>s.id===row.subject_id)?.name||"";return `<div class="schedule-row"><div class="schedule-time">${row.start_time.slice(0,5)}–${row.end_time.slice(0,5)}</div><div class="schedule-info"><strong>${escapeHtml(sub)}</strong><small>${escapeHtml(cls)}${row.room?" · каб. "+escapeHtml(row.room):""}${row.teacher_name?" · "+escapeHtml(row.teacher_name):""}</small></div>${entityButtons("schedule",row)}</div>`}).join(""):'<p class="empty-hint">Уроков пока нет</p>'}</article>`;
+    return `<article class="day-card"><h3>${day}</h3>${entries.length?entries.map(row=>{const cls=data.classes.find(c=>c.id===row.class_id)?.name||"";const sub=data.subjects.find(s=>s.id===row.subject_id)?.name||"";return `<div class="schedule-row"><div class="schedule-time">${row.start_time.slice(0,5)}–${row.end_time.slice(0,5)}</div><div class="schedule-info"><strong>${escapeHtml(sub)}</strong><small>${escapeHtml(cls)}${row.room?" · каб. "+escapeHtml(row.room):""}${row.teacher_name?" · "+escapeHtml(row.teacher_name):""}</small></div>${entityButtons("schedule",row)}<button class="button danger small" data-cancel-schedule="${row.id}">Отмена</button></div>`}).join(""):'<p class="empty-hint">Уроков пока нет</p>'}</article>`;
   }).join("");
 }
 
@@ -145,9 +147,9 @@ function renderJournal(){
 const ENTITY_INFO={
   class:{table:TABLES.classes,title:"класс",fields:[{id:"entityName",label:"Название класса",placeholder:"Например, 7-А",required:true}]},
   student:{table:TABLES.students,title:"ученика",fields:[{id:"entityName",label:"Имя ученика",placeholder:"Например, Алина Юсупова",required:true},{id:"entityClass",label:"Класс",type:"class",required:true}]},
-  teacher:{table:TABLES.teachers,title:"учителя",fields:[{id:"entityName",label:"Имя учителя",placeholder:"Например, Ольга Петрова",required:true},{id:"entitySubject",label:"Предмет",placeholder:"Например, математика"}]},
+  teacher:{table:TABLES.teachers,title:"учителя",fields:[{id:"entityName",label:"Имя учителя",placeholder:"Например, Ольга Петрова",required:true},{id:"entitySubject",label:"Предмет",type:"subject"}]},
   subject:{table:TABLES.subjects,title:"предмет",fields:[{id:"entityName",label:"Название предмета",placeholder:"Например, математика",required:true},{id:"entityColor",label:"Цвет карточки",type:"color"}]},
-  schedule:{table:"school_schedule",title:"урок",fields:[{id:"entityClass",label:"Класс",type:"class",required:true},{id:"entitySubject",label:"Предмет",type:"subject",required:true},{id:"entityDay",label:"День недели",type:"day",required:true},{id:"entityStart",label:"Начало",type:"time",required:true},{id:"entityEnd",label:"Конец",type:"time",required:true},{id:"entityRoom",label:"Кабинет",placeholder:"Например, 12"},{id:"entityTeacher",label:"Учитель",placeholder:"Необязательно"}]}
+  schedule:{table:"school_schedule",title:"урок",fields:[{id:"entityClass",label:"Класс",type:"class",required:true},{id:"entitySubject",label:"Предмет",type:"subject",required:true},{id:"entityDay",label:"День недели",type:"day",required:true},{id:"entityStart",label:"Начало",type:"time",required:true},{id:"entityEnd",label:"Конец",type:"time",required:true},{id:"entityRoom",label:"Кабинет",placeholder:"Например, 12"},{id:"entityTeacher",label:"Учитель",type:"teacher"}]}
 };
 
 function openEntity(kind,id=null){
@@ -162,10 +164,11 @@ function openEntity(kind,id=null){
   $("deleteEntity").classList.toggle("hidden",!id);
   $("entityFields").innerHTML=info.fields.map(field=>{
     let value="";
-    if(row){if(field.id==="entityName")value=kind==="student"?row.full_name:row.name||row.full_name||"";if(field.id==="entityClass")value=row.class_id;if(field.id==="entitySubject")value=kind==="schedule"?row.subject_id:row.main_subject;if(field.id==="entityColor")value=row.color||"#6d4aff";if(field.id==="entityDay")value=String(row.day_of_week);if(field.id==="entityStart")value=String(row.start_time||"").slice(0,5);if(field.id==="entityEnd")value=String(row.end_time||"").slice(0,5);if(field.id==="entityRoom")value=row.room;if(field.id==="entityTeacher")value=row.teacher_name}
+    if(row){if(field.id==="entityName")value=kind==="student"?row.full_name:row.name||row.full_name||"";if(field.id==="entityClass")value=row.class_id;if(field.id==="entitySubject")value=kind==="schedule"?row.subject_id:kind==="teacher"?row.subject_id:row.main_subject;if(field.id==="entityColor")value=row.color||"#6d4aff";if(field.id==="entityDay")value=String(row.day_of_week);if(field.id==="entityStart")value=String(row.start_time||"").slice(0,5);if(field.id==="entityEnd")value=String(row.end_time||"").slice(0,5);if(field.id==="entityRoom")value=row.room;if(field.id==="entityTeacher")value=row.teacher_id||""}
     const required=field.required?"required":"";
     if(field.type==="class")return `<label>${field.label}<select id="${field.id}" ${required}>${data.classes.map(c=>`<option value="${c.id}" ${value===c.id?"selected":""}>${escapeHtml(c.name)}</option>`).join("")}</select></label>`;
     if(field.type==="subject")return `<label>${field.label}<select id="${field.id}" ${required}>${data.subjects.map(s=>`<option value="${s.id}" ${value===s.id?"selected":""}>${escapeHtml(s.name)}</option>`).join("")}</select></label>`;
+    if(field.type==="teacher")return `<label>${field.label}<select id="${field.id}"><option value="">Не назначен</option>${data.teachers.map(t=>`<option value="${t.id}" ${value===t.id?"selected":""}>${escapeHtml(t.full_name)}</option>`).join("")}</select></label>`;
     if(field.type==="day")return `<label>${field.label}<select id="${field.id}" ${required}>${DAYS.map((day,index)=>`<option value="${index+1}" ${Number(value)===index+1?"selected":""}>${day}</option>`).join("")}</select></label>`;
     const type=field.type||"text";
     return `<label>${field.label}<input id="${field.id}" type="${type}" value="${escapeHtml(value)}" placeholder="${field.placeholder||""}" ${required} maxlength="100"></label>`;
@@ -179,9 +182,9 @@ async function saveEntity(event){
   const payload={};
   if(kind==="class")payload.name=$("entityName").value.trim();
   if(kind==="student"){payload.full_name=$("entityName").value.trim();payload.class_id=$("entityClass").value}
-  if(kind==="teacher"){payload.full_name=$("entityName").value.trim();payload.main_subject=$("entitySubject").value.trim()}
+  if(kind==="teacher"){payload.full_name=$("entityName").value.trim();payload.subject_id=$("entitySubject").value||null;payload.main_subject=data.subjects.find(s=>s.id===payload.subject_id)?.name||""}
   if(kind==="subject"){payload.name=$("entityName").value.trim();payload.color=$("entityColor").value||"#6d4aff"}
-  if(kind==="schedule"){payload.class_id=$("entityClass").value;payload.subject_id=$("entitySubject").value;payload.day_of_week=Number($("entityDay").value);payload.start_time=$("entityStart").value;payload.end_time=$("entityEnd").value;payload.room=$("entityRoom").value.trim();payload.teacher_name=$("entityTeacher").value.trim()}
+  if(kind==="schedule"){payload.class_id=$("entityClass").value;payload.subject_id=$("entitySubject").value;payload.day_of_week=Number($("entityDay").value);payload.start_time=$("entityStart").value;payload.end_time=$("entityEnd").value;payload.room=$("entityRoom").value.trim();payload.teacher_id=$("entityTeacher").value||null;payload.teacher_name=data.teachers.find(t=>t.id===payload.teacher_id)?.full_name||""}
   try{
     if(id)await api(`${info.table}?id=eq.${encodeURIComponent(id)}`,{method:"PATCH",body:payload,prefer:"return=minimal"});
     else await api(info.table,{method:"POST",body:payload,prefer:"return=minimal"});
@@ -207,7 +210,7 @@ async function saveJournal(){
       const gradeValue=row.querySelector(".grade-select").value;
       const attendanceStatus=row.querySelector(".attendance-select").value;
       const gradeId=row.dataset.gradeRecord;
-      if(gradeValue){tasks.push(api(`${TABLES.grades}?on_conflict=student_id,subject_id,grade_date`,{method:"POST",body:{class_id:classId,student_id:studentId,subject_id:subjectId,grade_date:date,value:Number(gradeValue)},prefer:"resolution=merge-duplicates,return=minimal"}))}
+      if(gradeValue){const dayOfWeek=(new Date(`${date}T12:00:00`).getDay()+6)%7+1;const scheduled=data.schedules.find(s=>s.class_id===classId&&s.subject_id===subjectId&&s.day_of_week===dayOfWeek);tasks.push(api(`${TABLES.grades}?on_conflict=student_id,subject_id,grade_date`,{method:"POST",body:{class_id:classId,student_id:studentId,subject_id:subjectId,grade_date:date,value:Number(gradeValue),teacher_id:scheduled?.teacher_id||null},prefer:"resolution=merge-duplicates,return=minimal"}))}
       else if(gradeId){tasks.push(api(`${TABLES.grades}?id=eq.${encodeURIComponent(gradeId)}`,{method:"DELETE"}))}
       tasks.push(api(`${TABLES.attendance}?on_conflict=student_id,attendance_date`,{method:"POST",body:{class_id:classId,student_id:studentId,attendance_date:date,status:attendanceStatus},prefer:"resolution=merge-duplicates,return=minimal"}));
     }
@@ -219,6 +222,7 @@ function showView(name){
   document.querySelectorAll(".view").forEach(view=>view.classList.toggle("active-view",view.id===`view-${name}`));
   document.querySelectorAll(".nav-button").forEach(button=>button.classList.toggle("active",button.dataset.view===name));
   if(name==="journal")renderJournal();
+  if(window.schoolGame?.viewChanged)window.schoolGame.viewChanged(name);
 }
 
 $("loginForm").addEventListener("submit",async event=>{
@@ -238,6 +242,8 @@ document.querySelectorAll("[data-add]").forEach(button=>button.onclick=()=>openE
 document.querySelectorAll("[data-go]").forEach(button=>button.onclick=()=>showView(button.dataset.go));
 document.addEventListener("click",event=>{
   const edit=event.target.closest("[data-edit]");if(edit){openEntity(edit.dataset.edit,edit.dataset.id);return}
+  const classJournal=event.target.closest("[data-class-journal]");if(classJournal){$("journalClass").value=classJournal.dataset.classJournal;if(data.subjects.length)$("journalSubject").value=data.subjects[0].id;showView("journal");return}
+  const cancel=event.target.closest("[data-cancel-schedule]");if(cancel){window.schoolGame?.cancelLesson(cancel.dataset.cancelSchedule);return}
   const remove=event.target.closest("[data-delete]");if(remove){activeEntity={kind:remove.dataset.delete,id:remove.dataset.id};deleteEntity()}
 });
 $("themeButton").onclick=()=>{document.body.classList.toggle("dark");localStorage.setItem("school-director-theme",document.body.classList.contains("dark")?"dark":"light");$("themeButton").textContent=document.body.classList.contains("dark")?"☀️":"🌙"};
