@@ -25,6 +25,7 @@ create table if not exists public.school_teachers (
   owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   full_name text not null check (length(trim(full_name)) between 1 and 100),
   main_subject text not null default '',
+  integrity smallint not null default 4 check (integrity between 1 and 5),
   created_at timestamptz not null default now(),
   unique (id, owner_id)
 );
@@ -49,6 +50,9 @@ create table if not exists public.school_grades (
   grade_date date not null default current_date,
   value smallint not null check (value between 1 and 5),
   note text not null default '',
+  grade_source text not null default 'manual' check (grade_source in ('manual','lesson','homework','test')),
+  audit_status text not null default 'none' check (audit_status in ('none','pending','verified','violation')),
+  audit_note text not null default '',
   created_at timestamptz not null default now(),
   unique (student_id, subject_id, grade_date),
   foreign key (class_id, owner_id) references public.school_classes(id, owner_id) on delete cascade,
@@ -143,8 +147,12 @@ alter table public.school_students add column if not exists mood smallint not nu
 alter table public.school_teachers add column if not exists strictness smallint not null default 3 check (strictness between 1 and 5);
 alter table public.school_teachers add column if not exists fatigue smallint not null default 20 check (fatigue between 0 and 100);
 alter table public.school_teachers add column if not exists subject_id uuid references public.school_subjects(id) on delete set null;
+alter table public.school_teachers add column if not exists integrity smallint not null default 4 check (integrity between 1 and 5);
 alter table public.school_schedule add column if not exists teacher_id uuid references public.school_teachers(id) on delete set null;
 alter table public.school_grades add column if not exists teacher_id uuid references public.school_teachers(id) on delete set null;
+alter table public.school_grades add column if not exists grade_source text not null default 'manual' check (grade_source in ('manual','lesson','homework','test'));
+alter table public.school_grades add column if not exists audit_status text not null default 'none' check (audit_status in ('none','pending','verified','violation'));
+alter table public.school_grades add column if not exists audit_note text not null default '';
 
 create table if not exists public.school_homework (
   id uuid primary key default gen_random_uuid(),
@@ -155,6 +163,7 @@ create table if not exists public.school_homework (
   title text not null,
   description text not null default '',
   due_date date not null,
+  auto_assigned boolean not null default false,
   created_at timestamptz not null default now(),
   unique (id, owner_id),
   foreign key (class_id, owner_id) references public.school_classes(id, owner_id) on delete cascade,
@@ -171,6 +180,7 @@ create table if not exists public.school_homework_submissions (
   submitted_at timestamptz not null default now(),
   grade smallint check (grade between 1 and 5),
   teacher_comment text not null default '',
+  grade_source text not null default 'student' check (grade_source in ('student','teacher','director')),
   unique (homework_id, student_id),
   foreign key (homework_id, owner_id) references public.school_homework(id, owner_id) on delete cascade,
   foreign key (class_id, owner_id) references public.school_classes(id, owner_id) on delete cascade,
@@ -183,6 +193,7 @@ create table if not exists public.school_tests (
   subject_id uuid not null,
   teacher_id uuid,
   test_type text not null default 'Контрольная',
+  auto_planned boolean not null default false,
   title text not null,
   test_date date not null,
   notes text not null default '',
@@ -191,6 +202,11 @@ create table if not exists public.school_tests (
   foreign key (subject_id, owner_id) references public.school_subjects(id, owner_id) on delete cascade,
   foreign key (teacher_id) references public.school_teachers(id) on delete set null
 );
+alter table public.school_homework add column if not exists auto_assigned boolean not null default false;
+alter table public.school_homework_submissions add column if not exists grade_source text not null default 'student' check (grade_source in ('student','teacher','director'));
+alter table public.school_homework_submissions drop constraint if exists school_homework_submissions_grade_source_check;
+alter table public.school_homework_submissions add constraint school_homework_submissions_grade_source_check check (grade_source in ('student','teacher','director'));
+alter table public.school_tests add column if not exists auto_planned boolean not null default false;
 create table if not exists public.school_schedule_exceptions (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
@@ -216,8 +232,18 @@ create table if not exists public.school_game_state (
   school_rating integer not null default 50,
   library_level smallint not null default 0,
   gym_level smallint not null default 0,
+  teacher_lounge_level smallint not null default 0,
+  experience integer not null default 0,
+  school_level smallint not null default 1,
+  auto_lessons boolean not null default true,
+  last_report text not null default '',
   updated_at timestamptz not null default now()
 );
+alter table public.school_game_state add column if not exists experience integer not null default 0;
+alter table public.school_game_state add column if not exists teacher_lounge_level smallint not null default 0;
+alter table public.school_game_state add column if not exists school_level smallint not null default 1;
+alter table public.school_game_state add column if not exists auto_lessons boolean not null default true;
+alter table public.school_game_state add column if not exists last_report text not null default '';
 create table if not exists public.school_game_events (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
