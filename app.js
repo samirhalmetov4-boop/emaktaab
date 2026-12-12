@@ -1,0 +1,255 @@
+const API_CONFIG = window.SCHOOL_CONFIG || {};
+const SESSION_KEY = "school-director-session-v1";
+const DAYS = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"];
+const STATUS_LABELS = {present:"Присутствует", absent:"Отсутствует", late:"Опоздал", excused:"Уважительная причина"};
+const TABLES = {classes:"school_classes", students:"school_students", teachers:"school_teachers", subjects:"school_subjects", grades:"school_grades", attendance:"school_attendance"};
+const $ = id => document.getElementById(id);
+let session = loadSession();
+let data = {classes:[], students:[], teachers:[], subjects:[], grades:[], attendance:[], schedules:[]};
+let activeEntity = null;
+let toastTimer = null;
+
+function loadSession(){try{return JSON.parse(localStorage.getItem(SESSION_KEY))}catch{return null}}
+function saveSession(value){session=value;localStorage.setItem(SESSION_KEY,JSON.stringify(value))}
+function clearSession(){session=null;localStorage.removeItem(SESSION_KEY)}
+function baseUrl(){return String(API_CONFIG.supabaseUrl||"").trim().replace(/\/+$/,"")}
+function hasConfig(){return baseUrl().startsWith("https://")&&API_CONFIG.supabaseKey&&!String(API_CONFIG.supabaseKey).includes("ВСТАВЬТЕ")}
+function escapeHtml(value=""){return String(value).replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]))}
+function showToast(message){const el=$("toast");el.textContent=message;el.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove("show"),2600)}
+function localDate(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`}
+function setStatus(message,ok=true){const el=$("connectionStatus");el.textContent=message;el.style.background=ok?"":"#ffebef";el.style.color=ok?"":"#b12d48"}
+function authHeaders(){return {apikey:API_CONFIG.supabaseKey,"Content-Type":"application/json"}}
+
+async function passwordLogin(email,password){
+  if(!hasConfig())throw Error("Сначала вставьте Project URL и Publishable key в файл config.js.");
+  const response=await fetch(baseUrl()+"/auth/v1/token?grant_type=password",{method:"POST",headers:authHeaders(),body:JSON.stringify({email,password})});
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok)throw Error(result.msg||result.message||result.error_description||"Не удалось войти. Проверьте почту и пароль.");
+  const saved={access_token:result.access_token,refresh_token:result.refresh_token,expires_at:Date.now()+(Number(result.expires_in||3600)-60)*1000,email:result.user?.email||email};
+  saveSession(saved);
+}
+
+async function refreshSession(){
+  if(!session?.refresh_token)throw Error("Сеанс закончился. Войдите ещё раз.");
+  const response=await fetch(baseUrl()+"/auth/v1/token?grant_type=refresh_token",{method:"POST",headers:authHeaders(),body:JSON.stringify({refresh_token:session.refresh_token})});
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok){clearSession();throw Error("Сеанс закончился. Войдите снова.")}
+  saveSession({access_token:result.access_token,refresh_token:result.refresh_token,expires_at:Date.now()+(Number(result.expires_in||3600)-60)*1000,email:result.user?.email||session.email});
+}
+
+async function accessToken(){
+  if(!session)throw Error("Войдите в аккаунт.");
+  if(Date.now()>Number(session.expires_at||0))await refreshSession();
+  return session.access_token;
+}
+
+async function api(path,options={},retried=false){
+  if(!hasConfig())throw Error("Не заполнен файл config.js.");
+  const token=await accessToken();
+  const headers={apikey:API_CONFIG.supabaseKey,Authorization:"Bearer "+token};
+  if(options.body!==undefined)headers["Content-Type"]="application/json";
+  if(options.prefer)headers.Prefer=options.prefer;
+  const response=await fetch(baseUrl()+"/rest/v1/"+path,{method:options.method||"GET",headers,body:options.body===undefined?undefined:JSON.stringify(options.body)});
+  if(response.status===401&&!retried){await refreshSession();return api(path,options,true)}
+  const text=await response.text();
+  let result=null;try{result=text?JSON.parse(text):null}catch{result=text}
+  if(!response.ok)throw Error(result?.message||result?.hint||result?.details||`Ошибка базы данных (${response.status})`);
+  return result;
+}
+
+async function loadAll(){
+  setStatus("Загружаю…");
+  const [classes,students,teachers,subjects,grades,attendance,schedules]=await Promise.all([
+    api("school_classes?select=id,name&order=name.asc"),
+    api("school_students?select=id,class_id,full_name&order=full_name.asc"),
+    api("school_teachers?select=id,full_name,main_subject&order=full_name.asc"),
+    api("school_subjects?select=id,name,color&order=name.asc"),
+    api("school_grades?select=id,class_id,student_id,subject_id,grade_date,value,note&order=grade_date.desc&limit=2000"),
+    api("school_attendance?select=id,class_id,student_id,attendance_date,status,note&order=attendance_date.desc&limit=2000"),
+    api("school_schedule?select=id,class_id,subject_id,day_of_week,start_time,end_time,room,teacher_name&order=day_of_week.asc,start_time.asc")
+  ]);
+  data={classes,students,teachers,subjects,grades,attendance,schedules};
+  renderAll();
+  setStatus("Школа сохранена в облаке");
+}
+
+function showApp(){$("loginView").classList.add("hidden");$("appView").classList.remove("hidden");$("footerUser").textContent=session?.email||"";}
+function showLogin(){ $("appView").classList.add("hidden"); $("loginView").classList.remove("hidden"); }
+function renderAll(){renderHome();renderClasses();renderStudents();renderTeachers();renderSubjects();populateJournalFilters();renderJournal();renderSchedule()}
+function avg(values){return values.length?values.reduce((a,b)=>a+Number(b),0)/values.length:null}
+
+function renderHome(){
+  $("classCount").textContent=data.classes.length;
+  $("studentCount").textContent=data.students.length;
+  $("teacherCount").textContent=data.teachers.length;
+  const overall=avg(data.grades.map(g=>g.value));
+  $("schoolAverage").textContent=overall===null?"—":overall.toFixed(2);
+  const ranking=data.students.map(student=>{
+    const marks=data.grades.filter(g=>g.student_id===student.id).map(g=>g.value);
+    const className=data.classes.find(c=>c.id===student.class_id)?.name||"Класс не найден";
+    return {student,score:avg(marks),className,count:marks.length};
+  }).filter(row=>row.score!==null).sort((a,b)=>b.score-a.score).slice(0,5);
+  $("ratingList").innerHTML=ranking.length?ranking.map((row,index)=>`<div class="rating-row"><span class="rank-badge">${index+1}</span><div><div class="rating-name">${escapeHtml(row.student.full_name)}</div><div class="rating-class">${escapeHtml(row.className)} · ${row.count} оценок</div></div><span class="rating-score">${row.score.toFixed(2)}</span></div>`).join(""):'<p class="empty-hint">Поставьте первые оценки — и рейтинг появится здесь.</p>';
+  $("dataNotice").textContent=data.students.length?`В школе ${data.students.length} учеников. Изменения сразу сохраняются в вашей базе Supabase.`:"Сначала создайте класс, предмет и учеников. Затем откройте журнал и поставьте первую оценку.";
+}
+
+function entityButtons(kind,row){return `<div class="entity-actions"><button class="button ghost" data-edit="${kind}" data-id="${row.id}" aria-label="Изменить">✏️</button><button class="button danger" data-delete="${kind}" data-id="${row.id}" aria-label="Удалить">×</button></div>`}
+function renderClasses(){
+  $("classesList").innerHTML=data.classes.length?data.classes.map(row=>`<article class="entity-card"><div><div class="entity-title">${escapeHtml(row.name)}</div><div class="entity-subtitle">${data.students.filter(s=>s.class_id===row.id).length} учеников</div></div>${entityButtons("class",row)}</article>`).join(""):'<div class="empty-card">Пока нет классов. Нажмите «＋ Класс».</div>';
+}
+function renderStudents(){
+  const filter=$("studentClassFilter").value||"all";
+  $("studentClassFilter").innerHTML='<option value="all">Все классы</option>'+data.classes.map(c=>`<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("");
+  if(!data.classes.some(c=>c.id===filter)&&filter!=="all")$("studentClassFilter").value="all";else $("studentClassFilter").value=filter;
+  const wanted=$("studentClassFilter").value||"all";
+  const list=data.students.filter(s=>wanted==="all"||s.class_id===wanted);
+  $("studentsList").innerHTML=list.length?list.map(row=>{const className=data.classes.find(c=>c.id===row.class_id)?.name||"";const marks=data.grades.filter(g=>g.student_id===row.id).map(g=>g.value);const score=avg(marks);return `<article class="entity-card"><div><div class="entity-title">${escapeHtml(row.full_name)}</div><div class="entity-subtitle">${escapeHtml(className)} · средний балл ${score===null?"—":score.toFixed(2)}</div></div>${entityButtons("student",row)}</article>`}).join(""):'<div class="empty-card">Здесь пока пусто. Добавьте ученика в выбранный класс.</div>';
+}
+function renderTeachers(){$("teachersList").innerHTML=data.teachers.length?data.teachers.map(row=>`<article class="entity-card"><div><div class="entity-title">${escapeHtml(row.full_name)}</div><div class="entity-subtitle">${escapeHtml(row.main_subject||"Предмет не указан")}</div></div>${entityButtons("teacher",row)}</article>`).join(""):'<div class="empty-card">Пока нет учителей. Нажмите «＋ Учитель».</div>'}
+function renderSubjects(){$("subjectsList").innerHTML=data.subjects.length?data.subjects.map(row=>`<article class="entity-card"><div><div class="entity-title"><span style="color:${escapeHtml(row.color||"#6d4aff")}">●</span> ${escapeHtml(row.name)}</div><div class="entity-subtitle">${data.grades.filter(g=>g.subject_id===row.id).length} оценок в журнале</div></div>${entityButtons("subject",row)}</article>`).join(""):'<div class="empty-card">Пока нет предметов. Нажмите «＋ Предмет».</div>'}
+
+function renderSchedule(){
+  const filter=$("scheduleClassFilter").value||"all";
+  $("scheduleClassFilter").innerHTML='<option value="all">Все классы</option>'+data.classes.map(c=>`<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("");
+  $("scheduleClassFilter").value=data.classes.some(c=>c.id===filter)?filter:"all";
+  const selected=$("scheduleClassFilter").value;
+  if(!data.classes.length||!data.subjects.length){$("scheduleGrid").innerHTML='<div class="empty-card">Сначала создайте класс и хотя бы один предмет.</div>';return}
+  $("scheduleGrid").innerHTML=DAYS.map((day,index)=>{
+    const entries=data.schedules.filter(row=>row.day_of_week===index+1&&(selected==="all"||row.class_id===selected)).sort((a,b)=>a.start_time.localeCompare(b.start_time));
+    return `<article class="day-card"><h3>${day}</h3>${entries.length?entries.map(row=>{const cls=data.classes.find(c=>c.id===row.class_id)?.name||"";const sub=data.subjects.find(s=>s.id===row.subject_id)?.name||"";return `<div class="schedule-row"><div class="schedule-time">${row.start_time.slice(0,5)}–${row.end_time.slice(0,5)}</div><div class="schedule-info"><strong>${escapeHtml(sub)}</strong><small>${escapeHtml(cls)}${row.room?" · каб. "+escapeHtml(row.room):""}${row.teacher_name?" · "+escapeHtml(row.teacher_name):""}</small></div>${entityButtons("schedule",row)}</div>`}).join(""):'<p class="empty-hint">Уроков пока нет</p>'}</article>`;
+  }).join("");
+}
+
+function populateJournalFilters(){
+  const oldClass=$("journalClass").value,oldSubject=$("journalSubject").value;
+  $("journalClass").innerHTML='<option value="">Выберите класс</option>'+data.classes.map(c=>`<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("");
+  $("journalSubject").innerHTML='<option value="">Выберите предмет</option>'+data.subjects.map(s=>`<option value="${s.id}">${escapeHtml(s.name)}</option>`).join("");
+  if(data.classes.some(c=>c.id===oldClass))$("journalClass").value=oldClass;
+  if(data.subjects.some(s=>s.id===oldSubject))$("journalSubject").value=oldSubject;
+  if(!$("journalDate").value)$("journalDate").value=localDate();
+}
+
+function renderJournal(){
+  const classId=$("journalClass").value,subjectId=$("journalSubject").value,date=$("journalDate").value;
+  const pupils=data.students.filter(s=>s.class_id===classId);
+  if(!classId||!subjectId||!date||!pupils.length){$("journalTable").classList.add("hidden");$("journalHint").classList.remove("hidden");$("journalHint").textContent=!data.classes.length?"Сначала создайте класс, учеников и предметы.":!classId?"Выберите класс.":!subjectId?"Выберите предмет.":"В этом классе пока нет учеников.";return}
+  $("journalHint").classList.add("hidden");$("journalTable").classList.remove("hidden");
+  const grades=new Map(data.grades.filter(g=>g.class_id===classId&&g.subject_id===subjectId&&g.grade_date===date).map(g=>[g.student_id,g]));
+  const attendance=new Map(data.attendance.filter(a=>a.class_id===classId&&a.attendance_date===date).map(a=>[a.student_id,a]));
+  const gradeOptions=value=>'<option value="">—</option>'+[1,2,3,4,5].map(n=>`<option value="${n}" ${Number(value)===n?"selected":""}>${n}</option>`).join("");
+  const statusOptions=value=>Object.entries(STATUS_LABELS).map(([key,label])=>`<option value="${key}" ${value===key?"selected":""}>${label}</option>`).join("");
+  $("journalRows").innerHTML=pupils.map(student=>{const grade=grades.get(student.id);const mark=attendance.get(student.id);return `<tr data-student="${student.id}" data-class="${classId}" data-subject="${subjectId}" data-date="${date}" data-grade-record="${grade?.id||""}" data-attendance-record="${mark?.id||""}"><td>${escapeHtml(student.full_name)}</td><td><select class="grade-select" aria-label="Оценка ученика ${escapeHtml(student.full_name)}">${gradeOptions(grade?.value)}</select></td><td><select class="attendance-select" aria-label="Посещаемость ученика ${escapeHtml(student.full_name)}">${statusOptions(mark?.status||"present")}</select></td></tr>`}).join("");
+  $("journalMessage").textContent=`${pupils.length} учеников · оценка необязательна`;
+}
+
+const ENTITY_INFO={
+  class:{table:TABLES.classes,title:"класс",fields:[{id:"entityName",label:"Название класса",placeholder:"Например, 7-А",required:true}]},
+  student:{table:TABLES.students,title:"ученика",fields:[{id:"entityName",label:"Имя ученика",placeholder:"Например, Алина Юсупова",required:true},{id:"entityClass",label:"Класс",type:"class",required:true}]},
+  teacher:{table:TABLES.teachers,title:"учителя",fields:[{id:"entityName",label:"Имя учителя",placeholder:"Например, Ольга Петрова",required:true},{id:"entitySubject",label:"Предмет",placeholder:"Например, математика"}]},
+  subject:{table:TABLES.subjects,title:"предмет",fields:[{id:"entityName",label:"Название предмета",placeholder:"Например, математика",required:true},{id:"entityColor",label:"Цвет карточки",type:"color"}]},
+  schedule:{table:"school_schedule",title:"урок",fields:[{id:"entityClass",label:"Класс",type:"class",required:true},{id:"entitySubject",label:"Предмет",type:"subject",required:true},{id:"entityDay",label:"День недели",type:"day",required:true},{id:"entityStart",label:"Начало",type:"time",required:true},{id:"entityEnd",label:"Конец",type:"time",required:true},{id:"entityRoom",label:"Кабинет",placeholder:"Например, 12"},{id:"entityTeacher",label:"Учитель",placeholder:"Необязательно"}]}
+};
+
+function openEntity(kind,id=null){
+  const info=ENTITY_INFO[kind];if(!info)return;
+  if(kind==="student"&&!data.classes.length){showToast("Сначала создайте класс.");return}
+  if(kind==="schedule"&&(!data.classes.length||!data.subjects.length)){showToast("Сначала создайте класс и предмет.");return}
+  const row=id?data[kind+"s"].find(item=>item.id===id):null;
+  activeEntity={kind,id,row};
+  $("entityEyebrow").textContent=id?"ИЗМЕНИТЬ ЗАПИСЬ":"ДОБАВИТЬ В ШКОЛУ";
+  $("entityTitle").textContent=(id?"Изменить ":"Добавить ")+info.title;
+  $("entityError").textContent="";
+  $("deleteEntity").classList.toggle("hidden",!id);
+  $("entityFields").innerHTML=info.fields.map(field=>{
+    let value="";
+    if(row){if(field.id==="entityName")value=kind==="student"?row.full_name:row.name||row.full_name||"";if(field.id==="entityClass")value=row.class_id;if(field.id==="entitySubject")value=kind==="schedule"?row.subject_id:row.main_subject;if(field.id==="entityColor")value=row.color||"#6d4aff";if(field.id==="entityDay")value=String(row.day_of_week);if(field.id==="entityStart")value=String(row.start_time||"").slice(0,5);if(field.id==="entityEnd")value=String(row.end_time||"").slice(0,5);if(field.id==="entityRoom")value=row.room;if(field.id==="entityTeacher")value=row.teacher_name}
+    const required=field.required?"required":"";
+    if(field.type==="class")return `<label>${field.label}<select id="${field.id}" ${required}>${data.classes.map(c=>`<option value="${c.id}" ${value===c.id?"selected":""}>${escapeHtml(c.name)}</option>`).join("")}</select></label>`;
+    if(field.type==="subject")return `<label>${field.label}<select id="${field.id}" ${required}>${data.subjects.map(s=>`<option value="${s.id}" ${value===s.id?"selected":""}>${escapeHtml(s.name)}</option>`).join("")}</select></label>`;
+    if(field.type==="day")return `<label>${field.label}<select id="${field.id}" ${required}>${DAYS.map((day,index)=>`<option value="${index+1}" ${Number(value)===index+1?"selected":""}>${day}</option>`).join("")}</select></label>`;
+    const type=field.type||"text";
+    return `<label>${field.label}<input id="${field.id}" type="${type}" value="${escapeHtml(value)}" placeholder="${field.placeholder||""}" ${required} maxlength="100"></label>`;
+  }).join("");
+  $("entityDialog").showModal();
+}
+
+async function saveEntity(event){
+  event.preventDefault();if(!activeEntity)return;
+  const {kind,id}=activeEntity,info=ENTITY_INFO[kind];
+  const payload={};
+  if(kind==="class")payload.name=$("entityName").value.trim();
+  if(kind==="student"){payload.full_name=$("entityName").value.trim();payload.class_id=$("entityClass").value}
+  if(kind==="teacher"){payload.full_name=$("entityName").value.trim();payload.main_subject=$("entitySubject").value.trim()}
+  if(kind==="subject"){payload.name=$("entityName").value.trim();payload.color=$("entityColor").value||"#6d4aff"}
+  if(kind==="schedule"){payload.class_id=$("entityClass").value;payload.subject_id=$("entitySubject").value;payload.day_of_week=Number($("entityDay").value);payload.start_time=$("entityStart").value;payload.end_time=$("entityEnd").value;payload.room=$("entityRoom").value.trim();payload.teacher_name=$("entityTeacher").value.trim()}
+  try{
+    if(id)await api(`${info.table}?id=eq.${encodeURIComponent(id)}`,{method:"PATCH",body:payload,prefer:"return=minimal"});
+    else await api(info.table,{method:"POST",body:payload,prefer:"return=minimal"});
+    $("entityDialog").close();activeEntity=null;await loadAll();showToast("Изменения сохранены.");
+  }catch(error){$("entityError").textContent=error.message}
+}
+
+async function deleteEntity(){
+  if(!activeEntity?.id)return;
+  const {kind,id}=activeEntity,info=ENTITY_INFO[kind];
+  const prompt=kind==="class"?"Удалить класс вместе со списком его учеников, оценками и посещаемостью?":"Удалить эту запись? Связанные оценки могут быть удалены.";
+  if(!confirm(prompt))return;
+  try{await api(`${info.table}?id=eq.${encodeURIComponent(id)}`,{method:"DELETE"});$("entityDialog").close();activeEntity=null;await loadAll();showToast("Запись удалена.")}catch(error){$("entityError").textContent=error.message}
+}
+
+async function saveJournal(){
+  const rows=[...$("journalRows").querySelectorAll("tr")];if(!rows.length)return;
+  $("saveJournal").disabled=true;$("journalMessage").textContent="Сохраняю…";
+  try{
+    const tasks=[];
+    for(const row of rows){
+      const studentId=row.dataset.student,classId=row.dataset.class,subjectId=row.dataset.subject,date=row.dataset.date;
+      const gradeValue=row.querySelector(".grade-select").value;
+      const attendanceStatus=row.querySelector(".attendance-select").value;
+      const gradeId=row.dataset.gradeRecord;
+      if(gradeValue){tasks.push(api(`${TABLES.grades}?on_conflict=student_id,subject_id,grade_date`,{method:"POST",body:{class_id:classId,student_id:studentId,subject_id:subjectId,grade_date:date,value:Number(gradeValue)},prefer:"resolution=merge-duplicates,return=minimal"}))}
+      else if(gradeId){tasks.push(api(`${TABLES.grades}?id=eq.${encodeURIComponent(gradeId)}`,{method:"DELETE"}))}
+      tasks.push(api(`${TABLES.attendance}?on_conflict=student_id,attendance_date`,{method:"POST",body:{class_id:classId,student_id:studentId,attendance_date:date,status:attendanceStatus},prefer:"resolution=merge-duplicates,return=minimal"}));
+    }
+    await Promise.all(tasks);await loadAll();renderJournal();showToast("Журнал сохранён.");
+  }catch(error){$("journalMessage").textContent=error.message;setStatus("Ошибка сохранения",false)}finally{$("saveJournal").disabled=false}
+}
+
+function showView(name){
+  document.querySelectorAll(".view").forEach(view=>view.classList.toggle("active-view",view.id===`view-${name}`));
+  document.querySelectorAll(".nav-button").forEach(button=>button.classList.toggle("active",button.dataset.view===name));
+  if(name==="journal")renderJournal();
+}
+
+$("loginForm").addEventListener("submit",async event=>{
+  event.preventDefault();$("loginError").textContent="Вхожу…";
+  try{await passwordLogin($("emailInput").value.trim(),$("passwordInput").value);showApp();await loadAll();$("loginError").textContent=""}
+  catch(error){clearSession();$("loginError").textContent=error.message}
+});
+$("logoutButton").onclick=()=>{clearSession();showLogin();$("passwordInput").value=""};
+$("entityForm").addEventListener("submit",saveEntity);
+$("deleteEntity").onclick=deleteEntity;
+$("closeEntity").onclick=$("cancelEntity").onclick=()=>{$("entityDialog").close();activeEntity=null};
+$("saveJournal").onclick=saveJournal;
+$("journalClass").onchange=renderJournal;$("journalSubject").onchange=renderJournal;$("journalDate").onchange=renderJournal;
+$("studentClassFilter").onchange=renderStudents;$("scheduleClassFilter").onchange=renderSchedule;
+document.querySelectorAll(".nav-button").forEach(button=>button.onclick=()=>showView(button.dataset.view));
+document.querySelectorAll("[data-add]").forEach(button=>button.onclick=()=>openEntity(button.dataset.add));
+document.querySelectorAll("[data-go]").forEach(button=>button.onclick=()=>showView(button.dataset.go));
+document.addEventListener("click",event=>{
+  const edit=event.target.closest("[data-edit]");if(edit){openEntity(edit.dataset.edit,edit.dataset.id);return}
+  const remove=event.target.closest("[data-delete]");if(remove){activeEntity={kind:remove.dataset.delete,id:remove.dataset.id};deleteEntity()}
+});
+$("themeButton").onclick=()=>{document.body.classList.toggle("dark");localStorage.setItem("school-director-theme",document.body.classList.contains("dark")?"dark":"light");$("themeButton").textContent=document.body.classList.contains("dark")?"☀️":"🌙"};
+if(localStorage.getItem("school-director-theme")==="dark"){document.body.classList.add("dark");$("themeButton").textContent="☀️"}
+
+if("serviceWorker" in navigator&&location.protocol.startsWith("http"))navigator.serviceWorker.register("./sw.js").catch(()=>{});
+
+async function start(){
+  if(!hasConfig())$("loginError").textContent="Заполните Project URL и Publishable key в config.js, затем обновите сайт.";
+  if(!session){showLogin();return}
+  showApp();
+  try{await loadAll()}catch(error){showApp();setStatus("Не удалось загрузить данные",false);$("dataNotice").textContent=`${error.message} Проверьте интернет и настройки Supabase, затем обновите страницу.`}
+}
+
+start();

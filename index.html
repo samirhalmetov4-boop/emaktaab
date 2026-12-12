@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#6d4aff">
+  <meta name="description" content="Мини-игра о школьной жизни: вы директор школы">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <title>Электронный дневник: я директор</title>
+</head>
+<body>
+  <div id="loginView" class="login-screen">
+    <form id="loginForm" class="login-card">
+      <div class="brand-mark">🏫</div>
+      <p class="eyebrow">ШКОЛЬНАЯ ИГРА</p>
+      <h1>Электронный дневник</h1>
+      <p class="subtitle">Вы директор. Ведите журнал своей школы.</p>
+      <label>Электронная почта<input id="emailInput" type="email" autocomplete="username" required placeholder="director@example.com"></label>
+      <label>Пароль<input id="passwordInput" type="password" autocomplete="current-password" required placeholder="Пароль Supabase"></label>
+      <button class="button primary wide" type="submit">Войти в школу</button>
+      <p id="loginError" class="error-text" role="alert"></p>
+      <p class="tiny-note">Вход только для владельца. Создайте пользователя в панели Supabase — регистрация на этом сайте отключена.</p>
+    </form>
+  </div>
+
+  <div id="appView" class="app-shell hidden">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark small-mark">🏫</span><div><p class="eyebrow">ВЫ ДИРЕКТОР</p><h1>Моя школа</h1></div></div>
+      <div class="header-actions"><span id="connectionStatus" class="status-pill">Подключение…</span><button id="themeButton" class="button ghost" aria-label="Переключить тему">🌙</button><button id="logoutButton" class="button ghost">Выйти</button></div>
+    </header>
+
+    <nav class="main-nav" aria-label="Разделы">
+      <button class="nav-button active" data-view="home">🏠 Главная</button>
+      <button class="nav-button" data-view="schedule">🕒 Расписание</button>
+      <button class="nav-button" data-view="journal">📒 Журнал</button>
+      <button class="nav-button" data-view="students">🧒 Ученики</button>
+      <button class="nav-button" data-view="teachers">🧑‍🏫 Учителя</button>
+      <button class="nav-button" data-view="subjects">📚 Предметы</button>
+      <button class="nav-button locked" data-view="homework">📝 Домашка <small>этап 2</small></button>
+      <button class="nav-button locked" data-view="tests">🗓️ Контрольные <small>этап 2</small></button>
+    </nav>
+
+    <main>
+      <section id="view-home" class="view active-view">
+        <div class="welcome-card"><div><p class="eyebrow">ПОНЕДЕЛЬНИК — ПЕРВЫЙ ЗВОНОК 🔔</p><h2>Добро пожаловать, директор!</h2><p>Начните с создания класса, учеников и предметов. Затем выставляйте оценки в журнале.</p></div><div class="welcome-emoji">🎒</div></div>
+        <div class="stats-grid">
+          <article class="stat-card lilac"><span>🏫</span><div><strong id="classCount">0</strong><small>классов</small></div></article>
+          <article class="stat-card mint"><span>🧒</span><div><strong id="studentCount">0</strong><small>учеников</small></div></article>
+          <article class="stat-card peach"><span>🧑‍🏫</span><div><strong id="teacherCount">0</strong><small>учителей</small></div></article>
+          <article class="stat-card sky"><span>⭐</span><div><strong id="schoolAverage">—</strong><small>средний балл</small></div></article>
+        </div>
+        <div class="home-columns">
+          <section class="panel"><div class="panel-heading"><div><p class="eyebrow">БЫСТРЫЙ СТАРТ</p><h2>Соберите свою школу</h2></div></div><div class="quick-actions"><button class="quick-action" data-add="class"><span>＋</span>Создать класс</button><button class="quick-action" data-add="student"><span>＋</span>Добавить ученика</button><button class="quick-action" data-add="teacher"><span>＋</span>Добавить учителя</button><button class="quick-action" data-add="subject"><span>＋</span>Добавить предмет</button></div></section>
+          <section class="panel"><div class="panel-heading"><div><p class="eyebrow">УСПЕВАЕМОСТЬ</p><h2>Рейтинг учеников</h2></div><button class="button ghost small" data-go="journal">Открыть журнал</button></div><div id="ratingList" class="rating-list"><p class="empty-hint">Поставьте первые оценки — и рейтинг появится здесь.</p></div></section>
+        </div>
+        <p id="dataNotice" class="notice">Подключитесь к Supabase, чтобы начать.</p>
+      </section>
+
+      <section id="view-schedule" class="view">
+        <div class="page-heading"><div><p class="eyebrow">УРОКИ ПО ДНЯМ</p><h2>Расписание школы</h2><p>Составляйте расписание для каждого класса.</p></div><button class="button primary" data-add="schedule">＋ Урок</button></div>
+        <section class="panel schedule-panel"><div class="list-toolbar"><label>Класс<select id="scheduleClassFilter"></select></label></div><div id="scheduleGrid" class="schedule-grid"></div></section>
+      </section>
+
+      <section id="view-journal" class="view">
+        <div class="page-heading"><div><p class="eyebrow">ОЦЕНКИ И ПОСЕЩАЕМОСТЬ</p><h2>Классный журнал</h2><p>Выберите класс, предмет и дату. Оценку можно оставить пустой.</p></div><span class="heading-emoji">📒</span></div>
+        <section class="panel journal-panel"><div class="journal-filters"><label>Класс<select id="journalClass"></select></label><label>Предмет<select id="journalSubject"></select></label><label>Дата<input id="journalDate" type="date"></label></div>
+          <div id="journalHint" class="empty-hint">Сначала создайте класс, учеников и предметы.</div>
+          <div class="table-wrap"><table id="journalTable" class="journal-table hidden"><thead><tr><th>Ученик</th><th>Оценка<br><small>1–5</small></th><th>Посещаемость</th></tr></thead><tbody id="journalRows"></tbody></table></div>
+          <div class="journal-footer"><span id="journalMessage" class="muted"></span><button id="saveJournal" class="button primary">Сохранить журнал</button></div>
+        </section>
+      </section>
+
+      <section id="view-students" class="view">
+        <div class="page-heading"><div><p class="eyebrow">ВАША ШКОЛА</p><h2>Ученики</h2><p>Создавайте вымышленных учеников и распределяйте по классам.</p></div><button class="button primary" data-add="student">＋ Ученик</button></div>
+        <section class="panel class-panel"><div class="panel-heading"><div><p class="eyebrow">КЛАССЫ</p><h2>Классы школы</h2></div><button class="button ghost small" data-add="class">＋ Класс</button></div><div id="classesList" class="entity-grid"></div></section>
+        <section class="panel"><div class="list-toolbar"><label>Показать класс<select id="studentClassFilter"></select></label></div><div id="studentsList" class="entity-grid"></div></section>
+      </section>
+
+      <section id="view-teachers" class="view">
+        <div class="page-heading"><div><p class="eyebrow">ПЕДАГОГИЧЕСКИЙ СОСТАВ</p><h2>Учителя</h2><p>Добавляйте персонажей — игровые характеры появятся на следующем этапе.</p></div><button class="button primary" data-add="teacher">＋ Учитель</button></div>
+        <section class="panel"><div id="teachersList" class="entity-grid"></div></section>
+      </section>
+
+      <section id="view-subjects" class="view">
+        <div class="page-heading"><div><p class="eyebrow">ПРОГРАММА ШКОЛЫ</p><h2>Предметы</h2><p>Создайте предметы, чтобы вести по ним оценки.</p></div><button class="button primary" data-add="subject">＋ Предмет</button></div>
+        <section class="panel"><div id="subjectsList" class="entity-grid"></div></section>
+      </section>
+
+      <section id="view-homework" class="view"><div class="coming-card"><span>📝</span><p class="eyebrow">ЭТАП 2</p><h2>Домашние задания</h2><p>Добавим после вашего подтверждения: задания, сроки, отметки о выполнении.</p></div></section>
+      <section id="view-tests" class="view"><div class="coming-card"><span>🗓️</span><p class="eyebrow">ЭТАП 2</p><h2>Контрольные</h2><p>Добавим календарь контрольных после вашего «дальше».</p></div></section>
+    </main>
+    <footer class="app-footer">Этап 1 · журнал и оценки <span id="footerUser"></span></footer>
+  </div>
+
+  <dialog id="entityDialog"><form id="entityForm" method="dialog"><div class="dialog-head"><div><p id="entityEyebrow" class="eyebrow">СПРАВОЧНИК</p><h2 id="entityTitle">Добавить</h2></div><button id="closeEntity" class="button ghost" type="button" aria-label="Закрыть">×</button></div><div id="entityFields" class="form-fields"></div><p id="entityError" class="error-text" role="alert"></p><div class="dialog-actions"><button id="deleteEntity" class="button danger hidden" type="button">Удалить</button><span></span><button id="cancelEntity" class="button ghost" type="button">Отмена</button><button id="saveEntity" class="button primary" type="submit">Сохранить</button></div></form></dialog>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="config.js"></script>
+  <script src="app.js" defer></script>
+</body>
+</html>
