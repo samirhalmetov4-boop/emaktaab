@@ -285,7 +285,7 @@ document.addEventListener("click",event=>{
 $("themeButton").onclick=()=>{document.body.classList.toggle("dark");localStorage.setItem("school-director-theme",document.body.classList.contains("dark")?"dark":"light");$("themeButton").textContent=document.body.classList.contains("dark")?"☀️":"🌙"};
 if(localStorage.getItem("school-director-theme")==="dark"){document.body.classList.add("dark");$("themeButton").textContent="☀️"}
 
-if("serviceWorker" in navigator&&location.protocol.startsWith("http"))navigator.serviceWorker.register("./sw.js").catch(()=>{});
+if("serviceWorker" in navigator&&location.protocol.startsWith("http")){navigator.serviceWorker.addEventListener("controllerchange",()=>location.reload(),{once:true});navigator.serviceWorker.register("./sw.js").then(reg=>reg.update()).catch(()=>{});}
 
 async function start(){
   if(!hasConfig())$("loginError").textContent="Заполните Project URL и Publishable key в config.js, затем обновите сайт.";
