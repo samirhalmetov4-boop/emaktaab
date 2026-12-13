@@ -29,6 +29,7 @@ create table if not exists public.school_teachers (
   created_at timestamptz not null default now(),
   unique (id, owner_id)
 );
+alter table public.school_classes add column if not exists homeroom_teacher_id uuid references public.school_teachers(id) on delete set null;
 
 create table if not exists public.school_students (
   id uuid primary key default gen_random_uuid(),
@@ -255,10 +256,24 @@ create table if not exists public.school_game_events (
   created_at timestamptz not null default now()
 );
 
+create table if not exists public.school_discipline (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  person_type text not null check (person_type in ('student','teacher')),
+  person_id uuid not null,
+  class_id uuid references public.school_classes(id) on delete set null,
+  reason text not null check (reason in ('uniform','absence','late','other')),
+  amount integer not null default 10 check (amount between 1 and 100),
+  record_date date not null default current_date,
+  note text not null default '',
+  created_at timestamptz not null default now()
+);
+
 create index if not exists school_homework_class_due_idx on public.school_homework(owner_id, class_id, due_date);
 create index if not exists school_submissions_homework_idx on public.school_homework_submissions(owner_id, homework_id);
 create index if not exists school_tests_date_idx on public.school_tests(owner_id, test_date);
 create index if not exists school_exceptions_date_idx on public.school_schedule_exceptions(owner_id, lesson_date);
+create index if not exists school_discipline_person_date_idx on public.school_discipline(owner_id, person_type, person_id, record_date desc);
 
 alter table public.school_homework enable row level security;
 alter table public.school_homework_submissions enable row level security;
@@ -266,10 +281,13 @@ alter table public.school_tests enable row level security;
 alter table public.school_schedule_exceptions enable row level security;
 alter table public.school_game_state enable row level security;
 alter table public.school_game_events enable row level security;
+alter table public.school_discipline enable row level security;
 revoke all on public.school_homework, public.school_homework_submissions, public.school_tests,
   public.school_schedule_exceptions, public.school_game_state, public.school_game_events from anon;
+revoke all on public.school_discipline from anon;
 grant select, insert, update, delete on public.school_homework, public.school_homework_submissions,
   public.school_tests, public.school_schedule_exceptions, public.school_game_state, public.school_game_events to authenticated;
+grant select, insert, update, delete on public.school_discipline to authenticated;
 
 drop policy if exists "only owner manages homework" on public.school_homework;
 create policy "only owner manages homework" on public.school_homework for all to authenticated using ((select auth.uid())=owner_id) with check ((select auth.uid())=owner_id);
@@ -283,3 +301,5 @@ drop policy if exists "only owner manages game state" on public.school_game_stat
 create policy "only owner manages game state" on public.school_game_state for all to authenticated using ((select auth.uid())=owner_id) with check ((select auth.uid())=owner_id);
 drop policy if exists "only owner manages game events" on public.school_game_events;
 create policy "only owner manages game events" on public.school_game_events for all to authenticated using ((select auth.uid())=owner_id) with check ((select auth.uid())=owner_id);
+drop policy if exists "only owner manages discipline" on public.school_discipline;
+create policy "only owner manages discipline" on public.school_discipline for all to authenticated using ((select auth.uid())=owner_id) with check ((select auth.uid())=owner_id);

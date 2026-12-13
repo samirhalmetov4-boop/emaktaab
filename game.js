@@ -21,6 +21,7 @@
     if(!subjects.length){subjects=await post("school_subjects",subjectsDefault.map(function(name,i){return {name:name,color:["#7357ff","#20a77a","#f29b38","#e35275","#3293cf"][i%5]}}));changed=true}
     var teachers=data.teachers.slice();
     if(!teachers.length){teachers=await post("school_teachers",teachersDefault.map(function(name,i){return {full_name:name,subject_id:subjects[i%subjects.length].id,main_subject:subjects[i%subjects.length].name,strictness:2+i%4,fatigue:15+i%25,integrity:i%4===0?2:3+i%3}}));changed=true}
+    for(var ci=0;ci<classes.length;ci++){if(!classes[ci].homeroom_teacher_id&&teachers[ci%teachers.length]){await api("school_classes?id=eq."+encodeURIComponent(classes[ci].id),{method:"PATCH",body:{homeroom_teacher_id:teachers[ci%teachers.length].id},prefer:"return=minimal"});changed=true}}
     var pupils=[],traits=["Любознательный","Весёлый","Спокойный","Изобретательный","Спортсмен","Мечтатель","Старательный"];
     classes.forEach(function(cls,ci){var have=data.students.filter(function(s){return s.class_id===cls.id}).length;for(var j=have;j<6;j++){var k=(ci*6+j);pupils.push({class_id:cls.id,full_name:namesA[k%namesA.length]+" "+namesB[(k*7+ci)%namesB.length],personality:traits[k%traits.length],diligence:2+(k*3)%4,mood:58+(k*11)%40})}});
     if(pupils.length){await post("school_students",pupils);changed=true}
@@ -89,7 +90,7 @@
   }
   function renderHomework(){
     var list=$("homeworkList");if(!list)return;
-    fillSelect("homeworkClass",data.classes,"id","name","Выберите класс");fillSelect("homeworkSubject",data.subjects,"id","name","Выберите предмет");fillSelect("homeworkTeacher",data.teachers,"id","full_name","Учитель не назначен");
+    fillSelect("homeworkClass",data.classes,"id","name","Выберите класс");fillSelect("homeworkSubject",data.subjects,"id","name","Выберите предмет");
     list.innerHTML=G.homework.length?G.homework.map(function(hw){
       var cls=data.classes.find(function(c){return c.id===hw.class_id}),sub=data.subjects.find(function(s){return s.id===hw.subject_id}),submissions=G.submissions.filter(function(s){return s.homework_id===hw.id});
       var rows=submissions.map(function(s){var st=G.students.find(function(x){return x.id===s.student_id});return '<tr><td>'+esc(st?.full_name||"")+'</td><td class="answer-cell">'+esc(s.answer)+'</td><td><select data-sub-grade="'+s.id+'"><option value="">—</option>'+[1,2,3,4,5].map(function(n){return '<option value="'+n+'" '+(Number(s.grade)===n?"selected":"")+'>'+n+"</option>"}).join("")+'</select> <button class="button primary small" data-save-sub="'+s.id+'">Оценить</button></td></tr>'}).join("");
@@ -97,7 +98,7 @@
     }).join(""):'<div class="empty-card">Заданий пока нет. Создайте первое задание выше.</div>';
   }
   function renderTests(){
-    fillSelect("testClass",data.classes,"id","name","Выберите класс");fillSelect("testSubject",data.subjects,"id","name","Выберите предмет");fillSelect("testTeacher",data.teachers,"id","full_name","Учитель не назначен");
+    fillSelect("testClass",data.classes,"id","name","Выберите класс");fillSelect("testSubject",data.subjects,"id","name","Выберите предмет");
     var el=$("testsList");if(!el)return;
     el.innerHTML=G.tests.length?G.tests.map(function(t){var c=data.classes.find(function(x){return x.id===t.class_id}),s=data.subjects.find(function(x){return x.id===t.subject_id}),count=G.tests.filter(function(q){return q.class_id===t.class_id&&q.test_date===t.test_date}).length;var title=esc(t.test_date)+' · '+esc(t.test_type||'Контрольная')+' · '+esc(c?.name||'')+' · '+esc(s?.name||'')+' · '+esc(t.title)+(t.auto_planned?' · запланировал учитель':' · план директора');var note=esc(t.notes||'Без заметок')+(count>1?' · ⚠ В этот день у класса несколько контрольных':'');return '<article class="entity-card"><div><div class="entity-title">'+title+'</div><div class="entity-subtitle">'+note+'</div></div><button class="button danger small" data-delete-test="'+t.id+'">Удалить</button></article>'}).join(''):'<div class="empty-card">Контрольных пока нет.</div>';
   }
@@ -130,7 +131,32 @@
   }
   function render(){
     if(!G.students.length&&!data.classes.length)return;
-    renderStudentsExtra();renderTeacherJournal();renderExceptions();renderHomework();renderTests();renderGame();
+    renderStudentsExtra();renderTeacherJournal();renderExceptions();renderHomework();renderTests();renderGame();renderDiscipline();
+  }
+  var fineReason={uniform:"Нарушение формы",absence:"Пропуск без причины",late:"Опоздание",other:"Другое нарушение"};
+  function renderDiscipline(){
+    var type=$("disciplinePersonType"),person=$("disciplinePerson"),date=$("disciplineDate");if(!type||!person)return;
+    var old=person.value,rows=type.value==="student"?G.students:data.teachers;
+    person.innerHTML=rows.map(function(r){return '<option value="'+esc(r.id)+'">'+esc(r.full_name)+(type.value==="student"?' · '+esc((data.classes.find(function(c){return c.id===r.class_id})||{}).name||""):' · '+esc(r.main_subject||"учитель"))+'</option>'}).join("");
+    if(rows.some(function(r){return r.id===old}))person.value=old;
+    if(date&&!date.value)date.value=today();
+    var list=$("disciplineList"),items=data.discipline||[];
+    $("disciplineSummary").textContent="Зафиксировано: "+items.length+" · монет начислено школе: "+items.reduce(function(n,x){return n+Number(x.amount||0)},0);
+    if(list)list.innerHTML=items.length?items.map(function(x){var actor=(x.person_type==="student"?G.students:data.teachers).find(function(r){return r.id===x.person_id}),cls=data.classes.find(function(c){return c.id===x.class_id});return '<article class="entity-card"><div><div class="entity-title">'+esc(actor?.full_name||"Персонаж удалён")+' · '+esc(fineReason[x.reason]||x.reason)+'</div><div class="entity-subtitle">'+esc(x.record_date)+(cls?' · '+esc(cls.name):"")+(x.note?' · '+esc(x.note):"")+'</div></div><b class="fine-amount">+'+Number(x.amount)+' 🪙</b></article>'}).join(""):'<p class="empty-hint">Нарушений пока нет.</p>';
+  }
+  async function issueFine(record){
+    if(!G.game)throw new Error("Игровое состояние ещё не загружено.");
+    await post("school_discipline",record);
+    G.game=Object.assign({},G.game,{coins:Number(G.game.coins)+Number(record.amount||0)});await post("school_game_state",gameBody({coins:G.game.coins}),"owner_id");
+  }
+  async function issueFines(records){
+    if(!records.length)return;if(!G.game)throw new Error("Игровое состояние ещё не загружено.");
+    await post("school_discipline",records);var coins=Number(G.game.coins)+records.reduce(function(sum,r){return sum+Number(r.amount||0)},0);G.game=Object.assign({},G.game,{coins:coins});await post("school_game_state",gameBody({coins:coins}),"owner_id");
+  }
+  async function submitDiscipline(e){
+    e.preventDefault();var type=$("disciplinePersonType").value,id=$("disciplinePerson").value,person=(type==="student"?G.students:data.teachers).find(function(r){return r.id===id});if(!person){showToast("Сначала добавьте ученика или учителя.");return}
+    var reason=$("disciplineReason").value,date=$("disciplineDate").value,amount=Number($("disciplineAmount").value),duplicate=(data.discipline||[]).some(function(x){return x.person_type===type&&x.person_id===id&&x.reason===reason&&x.record_date===date});if(duplicate){showToast("Такое нарушение уже записано на эту дату.");return}
+    try{await issueFine({person_type:type,person_id:id,class_id:type==="student"?person.class_id:null,reason:reason,amount:amount,record_date:date,note:$("disciplineNote").value.trim()});e.target.reset();$("disciplineDate").value=today();$("disciplineAmount").value="10";await loadAll();showToast("Игровой штраф записан. Монеты зачислены школе.")}catch(err){showToast(err.message)}
   }
   function answerFor(hw,student){
     var subject=(data.subjects.find(function(s){return s.id===hw.subject_id})||{}).name||"предмету",name=student.full_name.split(" ")[0],d=Number(student.diligence||3),m=Number(student.mood||60);
@@ -308,11 +334,11 @@
     try{await post("school_game_state",body,"owner_id");await loadAll();showToast("Школа стала лучше!")}catch(e){showToast(e.message)}
   }
   async function saveHomework(e){
-    e.preventDefault();var body={class_id:$("homeworkClass").value,subject_id:$("homeworkSubject").value,teacher_id:$("homeworkTeacher").value||null,title:$("homeworkTitle").value.trim(),description:$("homeworkDescription").value.trim(),due_date:$("homeworkDue").value};
+    e.preventDefault();var subjectId=$("homeworkSubject").value,teacher=data.teachers.find(function(t){return t.subject_id===subjectId});if(!teacher){showToast("Сначала назначьте учителя этому предмету в разделе «Учителя».");return}var body={class_id:$("homeworkClass").value,subject_id:subjectId,teacher_id:teacher.id,title:$("homeworkTitle").value.trim(),description:$("homeworkDescription").value.trim(),due_date:$("homeworkDue").value};
     try{await post("school_homework",body);e.target.reset();$("homeworkDue").value=today();await loadAll();showToast("Домашнее задание выдано.")}catch(err){showToast(err.message)}
   }
   async function saveTest(e){
-    e.preventDefault();var body={class_id:$("testClass").value,subject_id:$("testSubject").value,teacher_id:$("testTeacher").value||null,test_type:$("testType").value,title:$("testTitle").value.trim(),test_date:$("testDate").value,notes:$("testNotes").value.trim()};
+    e.preventDefault();var subjectId=$("testSubject").value,teacher=data.teachers.find(function(t){return t.subject_id===subjectId});if(!teacher){showToast("Сначала назначьте учителя этому предмету в разделе «Учителя».");return}var body={class_id:$("testClass").value,subject_id:subjectId,teacher_id:teacher.id,test_type:$("testType").value,title:$("testTitle").value.trim(),test_date:$("testDate").value,notes:$("testNotes").value.trim()};
     try{await post("school_tests",body);e.target.reset();$("testDate").value=today();await loadAll();showToast("Контрольная добавлена в календарь.")}catch(err){showToast(err.message)}
   }
   function openStudent(id){
@@ -322,8 +348,8 @@
     $("studentDetail").innerHTML='<div class="profile-stats"><b>'+esc(st.full_name)+'</b><span>Класс: '+esc((data.classes.find(function(c){return c.id===st.class_id})||{}).name||"")+'</span><span>Средний балл: '+(record.mean===null?"—":record.mean.toFixed(2))+'</span><span>Пропуски: '+record.abs+' · опоздания: '+record.late+'</span><span>Характер: '+esc(st.personality)+'</span><span>Старательность: '+st.diligence+'/5 · настроение: '+st.mood+'/100</span><span>Домашних ответов: '+completed+'</span></div><h3>Средний балл по предметам</h3><ul>'+perSubject+'</ul>';
   }
   async function remove(table,id){if(!confirm("Удалить эту запись?"))return;try{await api(table+"?id=eq."+encodeURIComponent(id),{method:"DELETE"});await loadAll();showToast("Запись удалена.")}catch(e){showToast(e.message)}}
-  document.addEventListener("submit",function(e){if(e.target.id==="homeworkForm")saveHomework(e);if(e.target.id==="testForm")saveTest(e)});
-  document.addEventListener("change",function(e){if(e.target.id==="teacherJournalSelect")renderTeacherJournal()});
+  document.addEventListener("submit",function(e){if(e.target.id==="homeworkForm")saveHomework(e);if(e.target.id==="testForm")saveTest(e);if(e.target.id==="disciplineForm")submitDiscipline(e)});
+  document.addEventListener("change",function(e){if(e.target.id==="teacherJournalSelect")renderTeacherJournal();if(e.target.id==="disciplinePersonType")renderDiscipline()});
   document.addEventListener("change",function(e){if(e.target.id==="autoLessonMarks"&&G.game){post("school_game_state",gameBody({auto_lessons:e.target.checked}),"owner_id").then(loadAll).then(function(){showToast("Настройка автоматических оценок сохранена.")}).catch(function(err){showToast(err.message)})}});
   document.addEventListener("click",function(e){
     var b=e.target.closest("[data-generate-hw]");if(b)generateHomework(b.dataset.generateHw);
@@ -338,7 +364,7 @@
   });
   $("nextDayButton").addEventListener("click",nextDay);
   $("homeworkDue").value=today();$("testDate").value=today();
-  window.schoolGame={afterBaseLoad:afterBaseLoad,render:render,viewChanged:function(v){if(v==="teachers")renderTeacherJournal()},cancelLesson:cancelLesson,replaceLesson:replaceLesson};
+  window.schoolGame={afterBaseLoad:afterBaseLoad,render:render,viewChanged:function(v){if(v==="teachers")renderTeacherJournal()},cancelLesson:cancelLesson,replaceLesson:replaceLesson,issueFine:issueFine,issueFines:issueFines};
 })();
 
 
