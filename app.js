@@ -122,6 +122,30 @@ function renderSchedule(){
   }).join("");
 }
 
+function quickLessonRow(values={}){
+  const classes=data.classes,subjects=data.subjects,teachers=data.teachers;
+  const classOptions=classes.map(c=>`<option value="${c.id}" ${values.class_id===c.id?"selected":""}>${escapeHtml(c.name)}</option>`).join("");
+  const subjectOptions=subjects.map(s=>`<option value="${s.id}" ${values.subject_id===s.id?"selected":""}>${escapeHtml(s.name)}</option>`).join("");
+  const teacherOptions='<option value="">Не назначен</option>'+teachers.map(t=>`<option value="${t.id}" ${values.teacher_id===t.id?"selected":""}>${escapeHtml(t.full_name)}</option>`).join("");
+  const dayOptions=DAYS.map((d,i)=>`<option value="${i+1}" ${Number(values.day_of_week||1)===i+1?"selected":""}>${d}</option>`).join("");
+  return `<div class="quick-lesson-row"><div class="quick-row-title"><b>Урок <span class="quick-row-number"></span></b><button class="button danger small" type="button" data-remove-quick-row aria-label="Убрать урок">Убрать</button></div><div class="quick-row-grid"><label>Класс<select data-quick="class_id" required>${classOptions}</select></label><label>День<select data-quick="day_of_week" required>${dayOptions}</select></label><label>Предмет<select data-quick="subject_id" required>${subjectOptions}</select></label><label>Учитель<select data-quick="teacher_id">${teacherOptions}</select></label><label>Начало<input data-quick="start_time" type="time" value="${values.start_time||"08:00"}" required></label><label>Конец<input data-quick="end_time" type="time" value="${values.end_time||"08:45"}" required></label><label>Кабинет<input data-quick="room" value="${escapeHtml(values.room||"")}" placeholder="Например, 12" maxlength="40"></label></div></div>`;
+}
+function renumberQuickRows(){document.querySelectorAll(".quick-lesson-row").forEach((row,i)=>row.querySelector(".quick-row-number").textContent=i+1)}
+function openQuickLessons(){
+  if(!data.classes.length||!data.subjects.length){showToast("Сначала должны быть созданы классы и предметы.");return}
+  $("quickLessonRows").innerHTML=quickLessonRow({class_id:data.classes[0].id,subject_id:data.subjects[0].id,day_of_week:1});
+  $("quickLessonError").textContent="";renumberQuickRows();$("quickLessonsDialog").showModal();
+}
+async function saveQuickLessons(event){
+  event.preventDefault();const rows=[...document.querySelectorAll(".quick-lesson-row")],lessons=[];
+  for(const row of rows){const value=id=>row.querySelector(`[data-quick="${id}"]`).value;const start=value("start_time"),end=value("end_time");
+    if(start>=end){$("quickLessonError").textContent="В каждом уроке время конца должно быть позже времени начала.";return}
+    const teacherId=value("teacher_id");lessons.push({class_id:value("class_id"),day_of_week:Number(value("day_of_week")),subject_id:value("subject_id"),teacher_id:teacherId||null,teacher_name:data.teachers.find(t=>t.id===teacherId)?.full_name||"",start_time:start,end_time:end,room:value("room").trim()});
+  }
+  if(!lessons.length)return;const button=$("saveQuickLessons");button.disabled=true;$("quickLessonError").textContent="Сохраняю уроки…";
+  try{await api("school_schedule",{method:"POST",body:lessons,prefer:"return=minimal"});$("quickLessonsDialog").close();await loadAll();showView("schedule");showToast(`Добавлено уроков: ${lessons.length}.`)}catch(error){$("quickLessonError").textContent=error.message}finally{button.disabled=false}
+}
+
 function populateJournalFilters(){
   const oldClass=$("journalClass").value,oldSubject=$("journalSubject").value;
   $("journalClass").innerHTML='<option value="">Выберите класс</option>'+data.classes.map(c=>`<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("");
@@ -235,6 +259,11 @@ $("loginForm").addEventListener("submit",async event=>{
 });
 $("logoutButton").onclick=()=>{clearSession();showLogin();$("passwordInput").value=""};
 $("entityForm").addEventListener("submit",saveEntity);
+$("addLessonsButton").onclick=openQuickLessons;
+$("quickLessonsForm").addEventListener("submit",saveQuickLessons);
+$("closeQuickLessons").onclick=$("cancelQuickLessons").onclick=()=>$("quickLessonsDialog").close();
+$("addQuickLessonRow").onclick=()=>{const rows=[...document.querySelectorAll(".quick-lesson-row")],last=rows[rows.length-1];let value=id=>last?.querySelector(`[data-quick="${id}"]`).value;let start=value("start_time")||"08:00",end=value("end_time")||"08:45",minutes=t=>Number(t.slice(0,2))*60+Number(t.slice(3,5)),clock=n=>`${String(Math.floor(n/60)%24).padStart(2,"0")}:${String(n%60).padStart(2,"0")}`,duration=minutes(end)-minutes(start),subjects=data.subjects,subIndex=subjects.findIndex(s=>s.id===value("subject_id"));let nextStart=minutes(end)+10,nextEnd=nextStart+duration;if(nextEnd>=1440){nextStart=minutes(start);nextEnd=minutes(end)}$("quickLessonRows").insertAdjacentHTML("beforeend",quickLessonRow({class_id:value("class_id")||data.classes[0].id,day_of_week:value("day_of_week")||1,subject_id:subjects[(subIndex+1+subjects.length)%subjects.length]?.id,teacher_id:value("teacher_id"),room:value("room"),start_time:clock(nextStart),end_time:clock(nextEnd)}));renumberQuickRows()};
+$("quickLessonRows").addEventListener("click",event=>{const remove=event.target.closest("[data-remove-quick-row]");if(remove&&document.querySelectorAll(".quick-lesson-row").length>1){remove.closest(".quick-lesson-row").remove();renumberQuickRows()}});
 $("deleteEntity").onclick=deleteEntity;
 $("closeEntity").onclick=$("cancelEntity").onclick=()=>{$("entityDialog").close();activeEntity=null};
 $("saveJournal").onclick=saveJournal;

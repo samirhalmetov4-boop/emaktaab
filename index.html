@@ -60,7 +60,7 @@
       </section>
 
       <section id="view-schedule" class="view">
-        <div class="page-heading"><div><p class="eyebrow">УРОКИ ПО ДНЯМ</p><h2>Расписание школы</h2><p>Составляйте расписание для каждого класса.</p></div><button class="button primary" data-add="schedule">＋ Урок</button></div>
+        <div class="page-heading"><div><p class="eyebrow">УРОКИ ПО ДНЯМ</p><h2>Расписание школы</h2><p>Добавляйте сразу несколько уроков и сохраняйте одним нажатием.</p></div><button class="button primary" id="addLessonsButton">＋ Быстро добавить уроки</button></div>
         <section class="panel schedule-panel"><div class="list-toolbar"><label>Класс<select id="scheduleClassFilter"></select></label></div><div id="scheduleGrid" class="schedule-grid"></div></section>
         <section class="panel"><div class="panel-heading"><div><p class="eyebrow">ИЗМЕНЕНИЯ НА ДЕНЬ</p><h2>Отменённые и заменённые уроки</h2></div></div><div id="exceptionsList" class="entity-grid"></div></section>
       </section>
@@ -113,6 +113,7 @@
   </div>
 
   <dialog id="entityDialog"><form id="entityForm" method="dialog"><div class="dialog-head"><div><p id="entityEyebrow" class="eyebrow">СПРАВОЧНИК</p><h2 id="entityTitle">Добавить</h2></div><button id="closeEntity" class="button ghost" type="button" aria-label="Закрыть">×</button></div><div id="entityFields" class="form-fields"></div><p id="entityError" class="error-text" role="alert"></p><div class="dialog-actions"><button id="deleteEntity" class="button danger hidden" type="button">Удалить</button><span></span><button id="cancelEntity" class="button ghost" type="button">Отмена</button><button id="saveEntity" class="button primary" type="submit">Сохранить</button></div></form></dialog>
+  <dialog id="quickLessonsDialog"><form id="quickLessonsForm"><div class="dialog-head"><div><p class="eyebrow">БЫСТРОЕ ЗАПОЛНЕНИЕ</p><h2>Добавить уроки</h2></div><button id="closeQuickLessons" class="button ghost" type="button" aria-label="Закрыть">×</button></div><p class="muted">Заполните нужные строки. Для следующего урока можно использовать те же класс, день и время, поменяв только предмет.</p><div id="quickLessonRows" class="quick-lesson-rows"></div><button id="addQuickLessonRow" class="button ghost" type="button">＋ Ещё одна строка</button><p id="quickLessonError" class="error-text" role="alert"></p><div class="dialog-actions"><span></span><button id="cancelQuickLessons" class="button ghost" type="button">Отмена</button><button id="saveQuickLessons" class="button primary" type="submit">Сохранить уроки</button></div></form></dialog>
   <div id="toast" class="toast" role="status"></div>
   <script src="config.js"></script>
   <script src="app.js" defer></script>
