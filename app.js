@@ -118,7 +118,7 @@ function renderSchedule(){
   if(!data.classes.length||!data.subjects.length){$("scheduleGrid").innerHTML='<div class="empty-card">Сначала создайте класс и хотя бы один предмет.</div>';return}
   $("scheduleGrid").innerHTML=DAYS.map((day,index)=>{
     const entries=data.schedules.filter(row=>row.day_of_week===index+1&&(selected==="all"||row.class_id===selected)).sort((a,b)=>a.start_time.localeCompare(b.start_time));
-    return `<article class="day-card"><h3>${day}</h3>${entries.length?entries.map(row=>{const cls=data.classes.find(c=>c.id===row.class_id)?.name||"";const sub=data.subjects.find(s=>s.id===row.subject_id)?.name||"";return `<div class="schedule-row"><div class="schedule-time">${row.start_time.slice(0,5)}–${row.end_time.slice(0,5)}</div><div class="schedule-info"><strong>${escapeHtml(sub)}</strong><small>${escapeHtml(cls)}${row.room?" · каб. "+escapeHtml(row.room):""}${row.teacher_name?" · "+escapeHtml(row.teacher_name):""}</small></div>${entityButtons("schedule",row)}<button class="button danger small" data-cancel-schedule="${row.id}">Отмена</button></div>`}).join(""):'<p class="empty-hint">Уроков пока нет</p>'}</article>`;
+    return `<article class="day-card"><h3>${day}</h3>${entries.length?entries.map(row=>{const cls=data.classes.find(c=>c.id===row.class_id)?.name||"";const sub=data.subjects.find(s=>s.id===row.subject_id)?.name||"";return `<div class="schedule-row"><div class="schedule-time">${row.start_time.slice(0,5)}–${row.end_time.slice(0,5)}</div><div class="schedule-info"><strong>${escapeHtml(sub)}</strong><small>${escapeHtml(cls)}${row.room?" · каб. "+escapeHtml(row.room):""}${row.teacher_name?" · "+escapeHtml(row.teacher_name):""}</small></div>${entityButtons("schedule",row)}<button class="button ghost small" data-replace-schedule="${row.id}">Замена</button><button class="button danger small" data-cancel-schedule="${row.id}">Отмена</button></div>`}).join(""):'<p class="empty-hint">Уроков пока нет</p>'}</article>`;
   }).join("");
 }
 
@@ -247,6 +247,7 @@ document.addEventListener("click",event=>{
   const edit=event.target.closest("[data-edit]");if(edit){openEntity(edit.dataset.edit,edit.dataset.id);return}
   const classJournal=event.target.closest("[data-class-journal]");if(classJournal){$("journalClass").value=classJournal.dataset.classJournal;if(data.subjects.length)$("journalSubject").value=data.subjects[0].id;showView("journal");return}
   const cancel=event.target.closest("[data-cancel-schedule]");if(cancel){window.schoolGame?.cancelLesson(cancel.dataset.cancelSchedule);return}
+  const replace=event.target.closest("[data-replace-schedule]");if(replace){window.schoolGame?.replaceLesson(replace.dataset.replaceSchedule);return}
   const remove=event.target.closest("[data-delete]");if(remove){activeEntity={kind:remove.dataset.delete,id:remove.dataset.id};deleteEntity()}
 });
 $("themeButton").onclick=()=>{document.body.classList.toggle("dark");localStorage.setItem("school-director-theme",document.body.classList.contains("dark")?"dark":"light");$("themeButton").textContent=document.body.classList.contains("dark")?"☀️":"🌙"};

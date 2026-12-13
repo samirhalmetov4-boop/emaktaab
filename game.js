@@ -16,7 +16,7 @@
     var changed=false,classes=data.classes.slice(),byName={};
     classes.forEach(function(c){byName[c.name]=c});
     var missing=[];for(var n=1;n<=11;n++){var label=n+"-А";if(!byName[label])missing.push({name:label})}
-    if(missing.length){var added=await post("school_classes",missing);classes=classes.concat(added||[]);changed=true}
+    if(missing.length){await post("school_classes",missing,"owner_id,name");classes=await api("school_classes?select=id,name&order=name.asc");changed=true}
     var subjects=data.subjects.slice();
     if(!subjects.length){subjects=await post("school_subjects",subjectsDefault.map(function(name,i){return {name:name,color:["#7357ff","#20a77a","#f29b38","#e35275","#3293cf"][i%5]}}));changed=true}
     var teachers=data.teachers.slice();
@@ -85,7 +85,7 @@
   }
   function renderExceptions(){
     var el=$("exceptionsList");if(!el)return;
-    el.innerHTML=G.exceptions.length?G.exceptions.map(function(x){var c=data.classes.find(function(v){return v.id===x.class_id}),s=data.subjects.find(function(v){return v.id===x.subject_id});return '<article class="entity-card"><div><div class="entity-title">'+esc(x.lesson_date)+" · "+esc(c?.name||"")+" · "+esc(s?.name||"")+'</div><div class="entity-subtitle">'+(x.status==="cancelled"?"Урок отменён":"Замена")+ (x.reason?" · "+esc(x.reason):"")+"</div></div><button class=\"button danger small\" data-delete-exception=\""+x.id+"\">Удалить отметку</button></article>"}).join(""):'<p class="empty-hint">Отмен пока нет. У каждого урока в расписании есть кнопка отмены на конкретную дату.</p>';
+    el.innerHTML=G.exceptions.length?G.exceptions.map(function(x){var c=data.classes.find(function(v){return v.id===x.class_id}),s=data.subjects.find(function(v){return v.id===x.subject_id}),time=x.start_time&&x.end_time?" · "+String(x.start_time).slice(0,5)+"–"+String(x.end_time).slice(0,5):"";return '<article class="entity-card"><div><div class="entity-title">'+esc(x.lesson_date)+" · "+esc(c?.name||"")+" · "+esc(s?.name||"")+'</div><div class="entity-subtitle">'+(x.status==="cancelled"?"Урок отменён":"Замена")+time+(x.room?" · каб. "+esc(x.room):"")+(x.reason?" · "+esc(x.reason):"")+"</div></div><button class=\"button danger small\" data-delete-exception=\""+x.id+"\">Удалить отметку</button></article>"}).join(""):'<p class="empty-hint">Здесь появятся отмены и замены уроков на отдельные даты.</p>';
   }
   function renderHomework(){
     var list=$("homeworkList");if(!list)return;
@@ -180,6 +180,19 @@
     var reason=prompt("Причина отмены (необязательно)","");if(reason===null)return;
     try{await post("school_schedule_exceptions",{schedule_id:s.id,class_id:s.class_id,subject_id:s.subject_id,lesson_date:d,status:"cancelled",reason:reason},"schedule_id,lesson_date");await loadAll();showToast("Отмена урока сохранена.")}catch(e){showToast(e.message)}
   }
+  async function replaceLesson(id){
+    var s=data.schedules.find(function(x){return x.id===id});if(!s)return;
+    var d=prompt("Дата замены (ГГГГ-ММ-ДД)",today());if(!d)return;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||(new Date(d+"T12:00:00").getDay()+6)%7+1!==s.day_of_week){showToast("Укажите правильную дату, совпадающую с днём урока.");return}
+    var list=data.subjects.map(function(x,i){return (i+1)+". "+x.name}).join("\n"),n=Number(prompt("Номер предмета для замены:\n"+list,"1"));if(!n)return;
+    var sub=data.subjects[n-1];if(!sub){showToast("Выберите номер предмета из списка.");return}
+    var start=prompt("Начало урока",String(s.start_time).slice(0,5));if(!start)return;
+    var end=prompt("Конец урока",String(s.end_time).slice(0,5));if(!end)return;
+    if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(start)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(end)||start>=end){showToast("Проверьте время начала и окончания.");return}
+    var room=prompt("Кабинет",s.room||"");if(room===null)return;
+    var reason=prompt("Причина замены","Перестановка в расписании");if(reason===null)return;
+    try{await post("school_schedule_exceptions",{schedule_id:s.id,class_id:s.class_id,subject_id:sub.id,lesson_date:d,status:"replacement",reason:reason,start_time:start,end_time:end,room:room},"schedule_id,lesson_date");await loadAll();showToast("Замена сохранена на эту дату.")}catch(e){showToast("Не удалось сохранить замену: "+e.message)}
+  }
   async function reviewGrade(id,status){
     var grade=data.grades.find(function(g){return g.id===id});if(!grade||grade.audit_status!=="pending")return;
     try{
@@ -202,7 +215,12 @@
     {title:"Победа на соревнованиях",description:"Команда школы заняла призовое место. Выберите, как отметить учеников.",choices:[{label:"Праздник для школы · −20 монет, настроение +8",coins:-20,rating:4,mood:8},{label:"Купить инвентарь · −15 монет, рейтинг +5",coins:-15,rating:5},{label:"Похвалить на линейке · настроение +3",coins:0,rating:2,mood:3}]},
     {title:"Спор между учениками",description:"В одном классе возник конфликт. Ваше решение повлияет на настроение школы.",choices:[{label:"Разобраться спокойно · +4 рейтинга, настроение +2",coins:0,rating:4,mood:2},{label:"Провести классный час · −8 монет, настроение +5",coins:-8,rating:2,mood:5},{label:"Не вмешиваться · настроение −5",coins:0,rating:-2,mood:-5}]},
     {title:"Дар библиотеке",description:"Выпускники предлагают подарить школе книги.",choices:[{label:"Принять и поблагодарить · +10 монет, +3 рейтинга",coins:10,rating:3},{label:"Устроить книжный день · −5 монет, настроение +4",coins:-5,rating:2,mood:4},{label:"Отказаться · без изменений",coins:0,rating:0}]},
-    {title:"Неделя контрольных",description:"Ученики устали от проверочных работ. Можно дать им передышку.",choices:[{label:"Перенести одну контрольную · настроение +6",coins:0,rating:2,mood:6},{label:"Оставить план · без изменений",coins:0,rating:0},{label:"Добавить консультацию · −12 монет, настроение +3",coins:-12,rating:3,mood:3}]}
+    {title:"Неделя контрольных",description:"Ученики устали от проверочных работ. Можно дать им передышку.",choices:[{label:"День без оценок · настроение +6",coins:0,rating:2,mood:6},{label:"Оставить план · без изменений",coins:0,rating:0},{label:"Добавить консультацию · −12 монет, настроение +3",coins:-12,rating:3,mood:3}]},
+    {title:"Курсы для учителей",description:"Педагогам предложили пройти короткое обучение. Оно поможет урокам, но потребует небольших расходов.",choices:[{label:"Оплатить курсы · −25 монет, усталость −12",coins:-25,rating:3,fatigue:-12},{label:"Провести обмен опытом · усталость −5",coins:0,rating:2,fatigue:-5},{label:"Отложить обучение",coins:0,rating:0}]},
+    {title:"Научная ярмарка",description:"Ученики хотят представить школьные проекты. Хорошая поддержка развивает их старательность.",choices:[{label:"Помочь с материалами · −20 монет, настроение +5",coins:-20,rating:5,mood:5,diligence:{amount:1,count:8}},{label:"Выделить время на подготовку · настроение +3",coins:0,rating:3,mood:3,diligence:{amount:1,count:4}},{label:"Провести только выставку · +1 рейтинг",coins:0,rating:1}]},
+    {title:"Тёплая погода и усталость",description:"В классах стало душно, внимание учеников и учителей падает.",choices:[{label:"Купить вентиляторы · −30 монет, настроение +7",coins:-30,rating:3,mood:7,fatigue:-4},{label:"Сделать короткие перемены · настроение +4",coins:0,rating:2,mood:4,fatigue:-2},{label:"Ничего не менять · настроение −5",coins:0,rating:-2,mood:-5}]},
+    {title:"Школьная команда волонтёров",description:"Ученики готовы помочь младшим с учёбой и школьными делами.",choices:[{label:"Запустить наставничество · −10 монет, старательность +1 у 6 учеников",coins:-10,rating:4,diligence:{amount:1,count:6}},{label:"Поблагодарить на линейке · настроение +4",coins:0,rating:2,mood:4},{label:"Отложить инициативу",coins:0,rating:0}]},
+    {title:"Небольшая поломка в спортзале",description:"Нужен ремонт инвентаря. Решение повлияет на настроение и условия занятий.",choices:[{label:"Починить · −25 монет, настроение +4",coins:-25,rating:4,mood:4},{label:"Временно перенести занятия на улицу · +2 рейтинга",coins:0,rating:2},{label:"Закрыть зал на время · настроение −3",coins:0,rating:-2,mood:-3}]}
   ];
   async function nextDay(){
     var button=$("nextDayButton");button.disabled=true;
@@ -212,7 +230,7 @@
       var attendance=isWeekend?[]:pupils.map(function(s){var r=Math.random(),abs=s.diligence<=2?.13:.06;return {class_id:s.class_id,student_id:s.id,attendance_date:date,status:r<abs?"absent":r<abs+.06?"late":"present"}});
       if(attendance.length)await post("school_attendance",attendance,"student_id,attendance_date");
       var attendanceById={};attendance.forEach(function(a){attendanceById[a.student_id]=a.status});
-      var dayLessons=isWeekend?[]:data.schedules.filter(function(s){return s.day_of_week===weekday&&!G.exceptions.some(function(x){return x.schedule_id===s.id&&x.lesson_date===date&&x.status==="cancelled"})});
+      var dayLessons=isWeekend?[]:data.schedules.filter(function(s){return s.day_of_week===weekday&&!G.exceptions.some(function(x){return x.schedule_id===s.id&&x.lesson_date===date&&x.status==="cancelled"})}).map(function(s){var change=G.exceptions.find(function(x){return x.schedule_id===s.id&&x.lesson_date===date&&x.status==="replacement"});return change?Object.assign({},s,{subject_id:change.subject_id,start_time:change.start_time||s.start_time,end_time:change.end_time||s.end_time,room:change.room||s.room,is_replacement:true}):s});
       var gradeMap={};
       if(G.game.auto_lessons!==false){
         dayLessons.forEach(function(lesson){var sub=data.subjects.find(function(x){return x.id===lesson.subject_id}),teacher=data.teachers.find(function(x){return x.id===lesson.teacher_id});
@@ -279,6 +297,8 @@
       await api("school_game_events?id=eq."+encodeURIComponent(id),{method:"PATCH",body:{choice:choice.label},prefer:"return=minimal"});
       await post("school_game_state",gameBody({coins:coins,school_rating:rating}),"owner_id");
       if(choice.mood){var updated=G.students.map(function(s){return {id:s.id,class_id:s.class_id,full_name:s.full_name,personality:s.personality,diligence:s.diligence,mood:Math.max(0,Math.min(100,Number(s.mood)+choice.mood))}});await post("school_students",updated,"id")}
+      if(choice.diligence){var diligent=G.students.slice().sort(function(){return Math.random()-.5}).slice(0,Math.max(1,Math.min(G.students.length,Number(choice.diligence.count||5)))).map(function(s){return {id:s.id,class_id:s.class_id,full_name:s.full_name,personality:s.personality,diligence:Math.max(1,Math.min(5,Number(s.diligence||3)+Number(choice.diligence.amount))),mood:s.mood}});if(diligent.length)await post("school_students",diligent,"id")}
+      if(choice.fatigue){var rested=data.teachers.map(function(t){return {id:t.id,full_name:t.full_name,main_subject:t.main_subject,subject_id:t.subject_id||null,strictness:t.strictness,fatigue:Math.max(0,Math.min(100,Number(t.fatigue||0)+Number(choice.fatigue))),integrity:t.integrity||4}});if(rested.length)await post("school_teachers",rested,"id")}
       await loadAll();showToast("Ваше решение сохранено.")
     }catch(e){showToast(e.message)}
   }
@@ -318,7 +338,7 @@
   });
   $("nextDayButton").addEventListener("click",nextDay);
   $("homeworkDue").value=today();$("testDate").value=today();
-  window.schoolGame={afterBaseLoad:afterBaseLoad,render:render,viewChanged:function(v){if(v==="teachers")renderTeacherJournal()},cancelLesson:cancelLesson};
+  window.schoolGame={afterBaseLoad:afterBaseLoad,render:render,viewChanged:function(v){if(v==="teachers")renderTeacherJournal()},cancelLesson:cancelLesson,replaceLesson:replaceLesson};
 })();
 
 
